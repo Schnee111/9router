@@ -35,6 +35,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 AGY = os.environ.get("AGY_BIN", "/root/.local/bin/agy")
 PORT = int(os.environ.get("AGY_BRIDGE_PORT", "20130"))
+# Model used when a caller omits `model` and by the admin "test" button. Pin it
+# to an id the pool actually serves (re-verified with POST /admin/test).
+DEFAULT_MODEL = "gemini-4-hydrogen-high"
 # --app-data-dir rejects absolute paths ("must not be absolute"): it is a
 # directory NAME resolved under ~/.gemini. So each profile is a name, not a path.
 APPDATA_ROOT = os.environ.get("AGY_APPDATA_ROOT", "/root/.gemini")
@@ -1358,7 +1361,7 @@ el.innerHTML=d.logins.map(l=>'<div style="margin:8px 0"><b>'+l.profile+'</b><div
 '<input id=c_'+l.id+' placeholder="paste code"><button onclick="fill(\''+l.id+'\')">submit</button></div>').join('')}
 async function fill(id){const code=document.getElementById('c_'+id).value.trim();
 const r=await j('/admin/login/complete',{loginId:id,code});alert(r.ok?('logged in: '+r.detail):('failed: '+r.detail));running();load()}
-async function test(name){const r=await j('/admin/test',{profile:name,model:'claude-sonnet-4-6'});alert((r.ok?'OK: ':'FAIL: ')+r.detail);load()}
+async function test(name){const r=await j('/admin/test',{profile:name,model:'__DEFAULT_MODEL__'});alert((r.ok?'OK: ':'FAIL: ')+r.detail);load()}
 load();running();setInterval(running,4000);
 </script></body></html>"""
 
@@ -1429,7 +1432,7 @@ class Handler(BaseHTTPRequestHandler):
                               "detail": st.get("detail", "")[:120]})
             return self._json(200, {"profiles": profs, "primary": prim})
         if self.path.startswith("/admin"):
-            b = ADMIN_HTML.encode()
+            b = ADMIN_HTML.replace("__DEFAULT_MODEL__", DEFAULT_MODEL).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -1485,7 +1488,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/admin/test"):
             b = self._body()
             prof = b.get("profile") or "default"
-            model = b.get("model") or "claude-sonnet-4-6"
+            model = b.get("model") or DEFAULT_MODEL
             try:
                 ws = [w for w in POOL.ensure(prof) if w.alive()]
                 if not ws:
@@ -1547,7 +1550,7 @@ class Handler(BaseHTTPRequestHandler):
         created = int(time.time())
         # agy's session default is a slow gemini tier; pin the fast model when
         # callers omit `model`. Explicit model ids still pass through verbatim.
-        model = raw_model or "claude-sonnet-4-6"
+        model = raw_model or DEFAULT_MODEL
         prof = prefer or "?"
         state = {}
         gen = None

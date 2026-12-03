@@ -113,7 +113,7 @@ export default function AcpAccountsCard() {
       const res = await fetch("/api/agy-acp/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profile, model: "gemini-3.8-flash-medium" }),
+        body: JSON.stringify({ profile, model: "gemini-4-hydrogen-high" }),
       });
       const data = await res.json();
       const msg = `${profile}: ${data.status || (data.ok ? "ok" : "failed")} — ${(data.detail || "").slice(0, 90)}`;
