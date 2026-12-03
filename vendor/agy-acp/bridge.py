@@ -1358,7 +1358,7 @@ el.innerHTML=d.logins.map(l=>'<div style="margin:8px 0"><b>'+l.profile+'</b><div
 '<input id=c_'+l.id+' placeholder="paste code"><button onclick="fill(\''+l.id+'\')">submit</button></div>').join('')}
 async function fill(id){const code=document.getElementById('c_'+id).value.trim();
 const r=await j('/admin/login/complete',{loginId:id,code});alert(r.ok?('logged in: '+r.detail):('failed: '+r.detail));running();load()}
-async function test(name){const r=await j('/admin/test',{profile:name,model:'claude-sonnet-4-6'});alert((r.ok?'OK: ':'FAIL: ')+r.detail);load()}
+async function test(name){const r=await j('/admin/test',{profile:name,model:'gemini-4-hydrogen-high'});alert((r.ok?'OK: ':'FAIL: ')+r.detail);load()}
 load();running();setInterval(running,4000);
 </script></body></html>"""
 
@@ -1485,7 +1485,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/admin/test"):
             b = self._body()
             prof = b.get("profile") or "default"
-            model = b.get("model") or "claude-sonnet-4-6"
+            model = b.get("model") or "gemini-4-hydrogen-high"
             try:
                 ws = [w for w in POOL.ensure(prof) if w.alive()]
                 if not ws:
@@ -1547,7 +1547,7 @@ class Handler(BaseHTTPRequestHandler):
         created = int(time.time())
         # agy's session default is a slow gemini tier; pin the fast model when
         # callers omit `model`. Explicit model ids still pass through verbatim.
-        model = raw_model or "claude-sonnet-4-6"
+        model = raw_model or "gemini-4-hydrogen-high"
         prof = prefer or "?"
         state = {}
         gen = None

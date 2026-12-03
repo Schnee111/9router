@@ -30,21 +30,23 @@ export default {
     format: "openai",
   },
   models: [
-    { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
-    { id: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
-    { id: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" },
-    // Gemini 4 tiers: only on accounts entitled after the Gemini 4 rollout
-    // (verified live against profile karere — completed turns with real
-    // token accounting in the CLI conversation store, 2026-11-24).
-    { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+    // Verified live with POST /admin/test on 2026-12-03. Gemini 3.8 Flash and the
+    // 4.6-era Claude ids were retired upstream (`Unknown model ID`), so they are
+    // gone from this list: the catalog must never advertise an id the accounts
+    // cannot serve.
     { id: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
-    // Carbon tiers probed live (2026-11-26): accepted by the karere account
-    // only, same entitlement split as Neon.
+    { id: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)" },
+    { id: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+    { id: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)" },
+    // Carbon / Neon tiers answer on profile karere only; the pool falls back there.
     { id: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
     { id: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
     { id: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
-    { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 (Thinking)" },
-    { id: "claude-opus-4-6-thinking", name: "Claude Opus 4.6 (Thinking)" },
-    { id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+    { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+    { id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+    // Claude 5.5 answered again on karere on 2026-12-03 after the earlier
+    // "Third-party quota reached" window cleared.
+    { id: "claude-opus-5-5-high", name: "Claude Opus 5.5 (High)" },
+    { id: "claude-sonnet-5-5-high", name: "Claude Sonnet 5.5 (High)" },
   ],
 };

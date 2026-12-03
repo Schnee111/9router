@@ -89,5 +89,14 @@ bridge actually listens, or every admin route will 502.
 
 ## Models exposed
 
-`gemini-3.8-flash-high`, `gemini-3.8-flash-medium`, `gemini-3.8-flash-low`,
+Ids are re-verified with `POST /admin/test {profile, model}` before they go in the list; the pool
+serves per-profile entitlements, so a model that answers on `karere` may be `Unknown model ID` on
+the primary.
+
+- Gemini 4 Hydrogen: `gemini-4-hydrogen-high`, `-medium`, `-low`, `-xhigh`
+- Gemini 4 Carbon (karere only): `gemini-4-carbon-high`, `-medium`, `-low`
+- Gemini 4 Neon (karere only): `gemini-4-neon-high`, `-medium`
+- Claude (karere only): `claude-opus-5-5-high`, `claude-sonnet-5-5-high`
+
+Retired upstream and removed from the catalog on 2026-12-03: `gemini-3.8-flash-*`,
 `claude-sonnet-4-6`, `claude-opus-4-6-thinking`, `gpt-oss-120b-medium`.
