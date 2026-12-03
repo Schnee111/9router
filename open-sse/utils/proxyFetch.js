@@ -610,7 +610,19 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
         // global fetch (Node >= 20), which is also what the unit tests stub.
         // The daemon blocks until the new tunnel proves egress, so allow it a
         // generous budget instead of hanging the request forever.
-        await fetch("http://172.19.0.1:28880/rotate", { signal: AbortSignal.timeout(45000) });
+        await fetch("http://172.19.0.1:28880/rotate", {
+          // The daemon blocks until the new tunnel proves egress, so allow it a
+          // generous budget — but an aborted caller must not sit here for 45s.
+          signal: options?.signal
+            ? AbortSignal.any([options.signal, AbortSignal.timeout(45000)])
+            : AbortSignal.timeout(45000),
+        }).then(async (rotateResp) => {
+          if (!rotateResp.ok) {
+            console.warn(`[ProxyFetch] VPN rotator responded ${rotateResp.status}`);
+          }
+          // Release the control connection promptly instead of leaving it open.
+          await rotateResp.body?.cancel();
+        });
         await new Promise((res) => setTimeout(res, 1200));
       } catch (rotateError) {
         console.error("[ProxyFetch] VPN rotate trigger failed:", rotateError.message);
