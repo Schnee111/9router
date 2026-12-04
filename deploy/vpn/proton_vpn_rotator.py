@@ -156,10 +156,10 @@ def get_last_rate_limit_rotation():
 
 
 def save_last_rate_limit_rotation():
+    temp = f"{RATE_LIMIT_MARKER}.{os.getpid()}.tmp"
     try:
         payload = {"at": time.time(),
                    "at_human": time.strftime("%Y-%m-%d %H:%M:%S")}
-        temp = f"{RATE_LIMIT_MARKER}.{os.getpid()}.tmp"
         with open(temp, "w") as fp:
             json.dump(payload, fp)
             fp.flush()
@@ -167,6 +167,11 @@ def save_last_rate_limit_rotation():
         os.replace(temp, RATE_LIMIT_MARKER)
     except Exception as e:
         print(f"[!] cannot persist rate-limit cooldown: {e}")
+    finally:
+        try:
+            os.remove(temp)
+        except FileNotFoundError:
+            pass
 
 
 def clear_last_rate_limit_rotation():
