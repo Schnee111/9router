@@ -46,6 +46,10 @@ LANE_VERDICTS = ("ok", "rate_limited", "ip_blocked", "unreachable", "error", "un
 # OpenCode 429/403 and retries three times, so an unbounded loop turned one bad window
 # into eight container recreates (~25s each) inside a single chat request.
 MAX_SWITCHES_PER_REQUEST = int(os.environ.get("ROTATOR_MAX_SWITCHES", "2"))
+# A 429 may be bucketed by egress IP, so give one alternate exit a real-lane test.
+# If that is also rate-limited, do not churn again for three minutes; the gateway's
+# own 3 retries would otherwise rotate several Proton nodes in one request.
+RATE_LIMIT_ROTATION_COOLDOWN_SECONDS = int(os.environ.get("ROTATOR_RATE_LIMIT_COOLDOWN", "180"))
 PROBE_MODEL = os.environ.get("OPENCODE_PROBE_MODEL", "deepseek-v4.1-flash-free")
 # The deep probe must run on the lane's own transport: wreq-js is baked into the
 # gateway image, so the rotator execs the probe there instead of curling (a plain
@@ -116,6 +120,37 @@ def save_current_index(idx, server_name):
             "server": server_name,
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }, fp, indent=2)
+
+
+# Cooldown marker for quota-shaped rotations. Kept in its own file because
+# save_current_index() rewrites state wholesale and would drop a nested key.
+RATE_LIMIT_MARKER = os.path.join(CONFIG_DIR, "rate_limit_rotation.json")
+
+
+def get_last_rate_limit_rotation():
+    try:
+        with open(RATE_LIMIT_MARKER, "r") as fp:
+            return float(json.load(fp).get("at") or 0)
+    except Exception:
+        return 0.0
+
+
+def save_last_rate_limit_rotation():
+    try:
+        with open(RATE_LIMIT_MARKER, "w") as fp:
+            json.dump({"at": time.time(),
+                       "at_human": time.strftime("%Y-%m-%d %H:%M:%S")}, fp)
+    except Exception as e:
+        print(f"[!] cannot persist rate-limit cooldown: {e}")
+
+
+def clear_last_rate_limit_rotation():
+    try:
+        os.remove(RATE_LIMIT_MARKER)
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"[!] cannot clear rate-limit cooldown: {e}")
 
 
 def switch_to_config(cfg, idx):
@@ -318,14 +353,15 @@ def rotate():
             return True
 
         if current_status == "rate_limited":
-            # Measured, not assumed: four distinct Proton exit IPs in three countries
-            # (plus the datacenter direct path) all answered 429 FreeUsageLimitError in
-            # the same minute, and the very IP that served 200 an hour earlier was
-            # refused later. The bucket is a time window upstream, so churning through
-            # eight nodes only costs ~25s of switch time per attempt and ends worse.
-            print("[i] upstream free-tier quota window is closed on this IP; "
-                  "not rotating (an exit-IP change cannot clear a quota window).")
-            return False
+            last_rotated = get_last_rate_limit_rotation()
+            elapsed = time.time() - last_rotated if last_rotated else None
+            if elapsed is not None and elapsed < RATE_LIMIT_ROTATION_COOLDOWN_SECONDS:
+                remaining = int(RATE_LIMIT_ROTATION_COOLDOWN_SECONDS - elapsed)
+                print(f"[i] rate-limit rotation cooldown active ({remaining}s left); no churn.")
+                return False
+            # FreeUsageLimitError may be bucketed by egress IP. Give one alternate
+            # node a real lane probe; if it also hits 429, stop and cache the cooldown.
+            print("[i] quota-shaped 429; probing one alternate exit before deciding.")
 
         if current_status == "unknown":
             # No verdict was possible (probe script missing, gateway container down,
@@ -374,13 +410,13 @@ def rotate():
 
     ordered = tiers[0] + tiers[1] + tiers[2]
 
-    # 3. Switch at most MAX_SWITCHES_PER_REQUEST times, and stop the moment a fresh
-    #    node reports a quota window: further switches cannot help and each one costs
-    #    the caller ~25s.
+    # On quota-shaped 429, test exactly one alternate exit. For tunnel failure or
+    # 403 FreeTierError, use the normal bounded switch budget.
+    switch_budget = 1 if current_status == "rate_limited" else MAX_SWITCHES_PER_REQUEST
     switches = 0
     for idx, cfg in ordered:
-        if switches >= MAX_SWITCHES_PER_REQUEST:
-            print(f"[i] switch budget ({MAX_SWITCHES_PER_REQUEST}) spent; stopping.")
+        if switches >= switch_budget:
+            print(f"[i] switch budget ({switch_budget}) spent; stopping.")
             break
         print(f"Trying config [{idx + 1}/{len(configs)}]: {cfg['server']}")
         if not switch_to_config(cfg, idx):
@@ -389,21 +425,21 @@ def rotate():
         status = test_opencode()
         print(f"OpenCode test result on {cfg['server']}: {status}")
         if status == "ok":
+            clear_last_rate_limit_rotation()
             print(f"[SUCCESS] Rotated to a node that serves the lane: {cfg['server']}")
             return True
         if status == "rate_limited":
+            save_last_rate_limit_rotation()
             print(f"[i] {cfg['server']} is healthy but the quota window is closed; "
-                  "keeping it and stopping (no further churn).")
+                  "keeping it and stopping for the cooldown period.")
             return False
         if status == "unknown":
-            # Stop on an unjudged node for the same reason as above: a missing verdict
-            # must not be spent as licence to keep recreating containers.
             print(f"[i] verdict unknown on {cfg['server']}; keeping it and stopping.")
             return False
         print(f"[WARN] {cfg['server']} verdict {status}; trying next...")
 
     # switch_to_config() already persisted every successful switch, so current_state.json
-    # names the node the container is actually running. Re-saving the starting index here
+    # names the node the container is actually running. Re-saving the starting index
     # would point the next rotation at a node that is no longer deployed.
     if switches == 0:
         print(f"[i] no switch performed; {cur['server']} remains the active node.")
