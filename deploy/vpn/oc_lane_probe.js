@@ -5,7 +5,8 @@
 // OpenSSL ClientHello upstream refuses with 429 FreeUsageLimitError before any quota
 // accounting. That verdict was therefore always "rate_limited" no matter how good the
 // exit IP was. This probe runs inside the gateway container (wreq-js is baked into the
-// image) so the rotator sees what the chat path sees.
+// image) and mirrors the executor's request shape: Bun cipher list, `Bearer public`,
+// v2 CLI headers, and a `ses_` session id minted the way generateSessionId() does.
 //
 // Usage (host side):
 //   sudo docker cp oc_lane_probe.js 9router:/tmp/oc_lane_probe.js
@@ -24,22 +25,43 @@ const CIPHERS = [
   'AES128-GCM-SHA256', 'AES256-GCM-SHA384', 'AES128-SHA', 'AES256-SHA',
 ].join(':');
 
+// Mirrors OPENCODE_UA in open-sse/executors/opencode.js: upstream rejects the v1 UA
+// shape with 403, and a UA the executor never sends would make this probe judge a
+// different client than the chat path.
+const OPENCODE_UA = 'opencode/latest/2.0.26/cli';
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const SESSION_PREFIX_MASK = (1n << 48n) - 1n;
+
 const MODEL = process.argv[2] || process.env.OC_MODEL || 'deepseek-v4.1-flash-free';
 const PROXY = process.env.OC_PROXY || 'http://protonvpn-proxy:8888';
 const URL = 'https://opencode.ai/inference/v1/chat/completions';
-const TIMEOUT_MS = Number(process.env.OC_TIMEOUT_MS || 25000);
+const TIMEOUT_MS = Number(process.env.OC_TIMEOUT_MS || 20000);
+
+// Same shape the executor mints: ses_ + 12 hex of ~(now * 0x1000 + counter), low 48
+// bits, + 14 base62 chars. A wrong prefix or a large counter is refused with
+// 403 FreeTierError, which this probe would otherwise report as a dirty exit IP and
+// rotate on.
+function generateSessionId() {
+  const value = ~(BigInt(Date.now()) * 0x1000n + 1n) & SESSION_PREFIX_MASK;
+  const bytes = require('crypto').randomBytes(14);
+  let tail = '';
+  for (let i = 0; i < 14; i += 1) tail += BASE62[bytes[i] % 62];
+  return `ses_${value.toString(16).padStart(12, '0')}${tail}`;
+}
 
 function headers() {
-  const s = 'sess-' + Math.random().toString(16).slice(2, 14);
+  const session = generateSessionId();
   return {
     'Content-Type': 'application/json',
     Authorization: 'Bearer public',
-    'User-Agent': 'opencode/latest/2.0.29/cli',
+    'User-Agent': OPENCODE_UA,
     'x-opencode-client': 'cli',
-    'x-opencode-session': s,
-    'x-opencode-session-id': s,
-    'x-session-affinity': s,
-    'x-session-id': s,
+    'x-opencode-session': session,
+    'x-opencode-session-id': session,
+    'x-session-affinity': session,
+    'x-session-id': session,
+    'x-opencode-project': 'global',
+    Accept: '*/*',
   };
 }
 
@@ -50,10 +72,17 @@ function emit(status, http, detail) {
 (async () => {
   const wreq = require('/app/node_modules/wreq-js');
   let session;
-  const timer = setTimeout(() => {
-    emit('unreachable', 0, 'probe timeout');
+  let settled = false;
+  const finish = (status, http, detail) => {
+    if (settled) return;
+    settled = true;
+    emit(status, http, detail);
+  };
+  const hardTimer = setTimeout(() => {
+    finish('unreachable', 0, 'probe hard timeout');
     process.exit(0);
-  }, TIMEOUT_MS + 5000);
+  }, TIMEOUT_MS + 8000);
+
   try {
     session = await wreq.createSession({
       emulation: { tlsOptions: { cipherList: CIPHERS } },
@@ -63,23 +92,28 @@ function emit(status, http, detail) {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ model: MODEL, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8 }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const text = await res.text();
     const http = res.status;
     if (text.includes('FreeUsageLimitError')) {
-      emit('rate_limited', http, text);
+      finish('rate_limited', http, text);
     } else if (text.includes('FreeTierError')) {
-      emit('ip_blocked', http, text);
+      finish('ip_blocked', http, text);
     } else if (http === 200) {
-      emit('ok', http, text.slice(0, 80));
+      finish('ok', http, text.slice(0, 80));
     } else {
-      emit('error', http, text);
+      finish('error', http, text);
     }
   } catch (e) {
-    emit('unreachable', 0, e.message || String(e));
+    finish(e?.name === 'TimeoutError' ? 'unreachable' : 'error', 0, e?.message || String(e));
   } finally {
-    clearTimeout(timer);
-    await session?.close?.();
+    clearTimeout(hardTimer);
+    try {
+      await session?.close?.();
+    } catch {
+      // A close error must not swallow the verdict above.
+    }
     process.exit(0);
   }
 })();

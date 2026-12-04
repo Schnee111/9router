@@ -196,9 +196,13 @@ def _install_lane_probe():
     """
     if not os.path.exists(LANE_PROBE_HOST):
         return False
-    res = subprocess.run(
-        ["sudo", "docker", "cp", LANE_PROBE_HOST, f"{GATEWAY_CONTAINER}:{LANE_PROBE_CONTAINER}"],
-        capture_output=True, text=True, timeout=30)
+    try:
+        res = subprocess.run(
+            ["sudo", "docker", "cp", LANE_PROBE_HOST, f"{GATEWAY_CONTAINER}:{LANE_PROBE_CONTAINER}"],
+            capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        print("[!] timed out copying the lane probe into the gateway container")
+        return False
     return res.returncode == 0
 
 
@@ -215,10 +219,14 @@ def probe_lane(model=PROBE_MODEL, timeout=60):
     if not _install_lane_probe():
         print("[!] lane probe script unavailable; falling back to reachability only")
         return "unknown"
-    res = subprocess.run(
-        ["sudo", "docker", "exec", "-e", "NODE_PATH=/app/node_modules",
-         GATEWAY_CONTAINER, "node", LANE_PROBE_CONTAINER, model],
-        capture_output=True, text=True, timeout=timeout)
+    try:
+        res = subprocess.run(
+            ["sudo", "docker", "exec", "-e", "NODE_PATH=/app/node_modules",
+             GATEWAY_CONTAINER, "node", LANE_PROBE_CONTAINER, model],
+            capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f"[!] lane probe timed out after {timeout}s")
+        return "unreachable"
     out = (res.stdout or "").strip().splitlines()
     for line in reversed(out):
         line = line.strip()
@@ -373,7 +381,11 @@ def rotate():
             return False
         print(f"[WARN] {cfg['server']} verdict {status}; trying next...")
 
-    save_current_index(current_idx, cur["server"]) if cur.get("valid") else None
+    # switch_to_config() already persisted every successful switch, so current_state.json
+    # names the node the container is actually running. Re-saving the starting index here
+    # would point the next rotation at a node that is no longer deployed.
+    if switches == 0:
+        print(f"[i] no switch performed; {cur['server']} remains the active node.")
     print("[!] No configuration reached an 'ok' verdict.")
     return False
 
