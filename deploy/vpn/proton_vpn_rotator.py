@@ -318,6 +318,13 @@ def rotate():
                   "not rotating (an exit-IP change cannot clear a quota window).")
             return False
 
+        if current_status == "unknown":
+            # No verdict was possible (probe script missing, gateway container down,
+            # docker exec blocked). An unjudged node is not evidence of a bad exit IP,
+            # so keep it instead of churning tunnels on a blind guess.
+            print("[i] lane probe unavailable (unknown); keeping the current node.")
+            return False
+
         if current_status in ("unreachable", "error"):
             print("[i] tunnel is not carrying the lane; rotating.")
         elif current_status == "ip_blocked":
@@ -378,6 +385,11 @@ def rotate():
         if status == "rate_limited":
             print(f"[i] {cfg['server']} is healthy but the quota window is closed; "
                   "keeping it and stopping (no further churn).")
+            return False
+        if status == "unknown":
+            # Stop on an unjudged node for the same reason as above: a missing verdict
+            # must not be spent as licence to keep recreating containers.
+            print(f"[i] verdict unknown on {cfg['server']}; keeping it and stopping.")
             return False
         print(f"[WARN] {cfg['server']} verdict {status}; trying next...")
 
