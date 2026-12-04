@@ -76,7 +76,7 @@ function emit(status, http, detail) {
 }
 
 (async () => {
-  const wreq = require('/app/node_modules/wreq-js');
+  let wreq;
   let session;
   let settled = false;
   const finish = (status, http, detail) => {
@@ -90,6 +90,7 @@ function emit(status, http, detail) {
   }, TIMEOUT_MS + 8000);
 
   try {
+    wreq = require('/app/node_modules/wreq-js');
     session = await wreq.createSession({
       emulation: { tlsOptions: { cipherList: CIPHERS } },
       proxy: PROXY,
