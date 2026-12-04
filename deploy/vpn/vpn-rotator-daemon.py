@@ -6,10 +6,11 @@ Endpoints:
   GET /rotate -> triggers rotation to next clean WireGuard config, returns JSON
   GET /status -> returns current VPN status
 
-2026-10-22 Hardened Edition:
-  * Watchdog: 15s interval, 2 consecutive fails (30s dead detection).
-  * Auto-recovery: bypasses cooldown if tunnel is hard-dead.
-  * Health status check included in GET /status payload.
+2026-09-25 rework: added a health watchdog thread.
+  Previously the ONLY rotation trigger was an upstream 429 FreeUsageLimitError coming
+  from 9router. When the tunnel itself died, requests silently fell back to the VPS
+  datacenter IP (no 429, no rotation) and the proxy stayed broken for 16 hours.
+  The watchdog probes the egress on an interval and rotates on consecutive failures.
 """
 
 import http.server
@@ -20,9 +21,12 @@ import sys
 import os
 import time
 
+# Import existing rotator logic
 sys.path.insert(0, "/home/ubuntu/scripts")
 import proton_vpn_rotator as rotator
 
+# systemd captures stdout to the journal without a TTY, so Python block-buffers it and
+# rotation progress would stay invisible for minutes. Force line buffering.
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(line_buffering=True)  # type: ignore
@@ -33,17 +37,24 @@ if hasattr(sys.stdout, "reconfigure"):
 PORT = 28880
 lock = threading.Lock()
 
+# Watchdog tuning: 15s interval x 2 failures = 30s to detect a dead tunnel.
+# Cooldown only applies to 429 churning, not hard dead tunnels.
 WATCHDOG_INTERVAL = 15
 WATCHDOG_THRESHOLD = 2
 WATCHDOG_COOLDOWN = 180
 _watchdog_state = {"fails": 0, "last_rotate": 0.0}
 
 class QuietRotatorServer(socketserver.ThreadingTCPServer):
+    # Must be set on the SERVER class before __init__ binds the socket: assigning
+    # it after ThreadingTCPServer(...) returns is too late (SO_REUSEADDR already
+    # missed), which made every restart die once with "Address already in use".
     allow_reuse_address = True
     daemon_threads = True
 
+
 class RotatorHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format, *args):
+        # Quiet log to avoid bloating
         pass
 
     def do_GET(self):
@@ -90,7 +101,7 @@ def watchdog_loop():
     while True:
         time.sleep(WATCHDOG_INTERVAL)
         try:
-            healthy = rotator.health_ok(timeout=3)
+            healthy = rotator.health_ok()
         except Exception as e:
             print(f"[Watchdog] health probe error: {e}")
             healthy = False
@@ -109,8 +120,10 @@ def watchdog_loop():
             continue
 
         elapsed = time.time() - _watchdog_state["last_rotate"]
+        # If tunnel is hard dead, do NOT let cooldown block recovery
         if elapsed < WATCHDOG_COOLDOWN and fails < (WATCHDOG_THRESHOLD * 2):
-            print(f"[Watchdog] pool exhausted recently ({int(WATCHDOG_COOLDOWN - elapsed)}s left); waiting before retry.")
+            print(f"[Watchdog] pool exhausted recently "
+                  f"({int(WATCHDOG_COOLDOWN - elapsed)}s left); waiting before retry.")
             continue
 
         _watchdog_state["last_rotate"] = time.time()
@@ -122,12 +135,14 @@ def watchdog_loop():
             except Exception as e:
                 print(f"[Watchdog] rotate failed: {e}")
 
+
 def run_server():
     server_address = ("0.0.0.0", PORT)
     with QuietRotatorServer(server_address, RotatorHandler) as httpd:
         print(f"[*] VPN Rotator Micro-Daemon listening on port {PORT}...")
         threading.Thread(target=watchdog_loop, daemon=True).start()
-        print(f"[*] Watchdog armed: every {WATCHDOG_INTERVAL}s, rotate after {WATCHDOG_THRESHOLD} consecutive failures")
+        print(f"[*] Watchdog armed: every {WATCHDOG_INTERVAL}s, "
+              f"rotate after {WATCHDOG_THRESHOLD} consecutive failures")
         httpd.serve_forever()
 
 if __name__ == "__main__":
