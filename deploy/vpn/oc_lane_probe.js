@@ -83,10 +83,10 @@ function emit(status, http, detail) {
     if (settled) return;
     settled = true;
     emit(status, http, detail);
+    process.exitCode = 0;
   };
   const hardTimer = setTimeout(() => {
     finish('unreachable', 0, 'probe hard timeout');
-    process.exit(0);
   }, TIMEOUT_MS + 8000);
 
   try {
@@ -121,6 +121,7 @@ function emit(status, http, detail) {
     } catch {
       // A close error must not swallow the verdict above.
     }
-    process.exit(0);
+    // finish() sets exitCode, but let stdout and the verdict line flush first.
+    process.exitCode = 0;
   }
 })();
