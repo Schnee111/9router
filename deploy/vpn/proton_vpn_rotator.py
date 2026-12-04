@@ -371,6 +371,16 @@ def rotate():
     if not 0 <= current_idx < len(configs):
         current_idx = 0
 
+    # A previous real-lane probe already confirmed an alternate exit is rate-limited.
+    # Honor that short cooldown before spending another ~2s probing the current node;
+    # the gateway calls /rotate up to three times per chat request.
+    last_rotated = get_last_rate_limit_rotation()
+    elapsed = time.time() - last_rotated if last_rotated else None
+    if elapsed is not None and elapsed < RATE_LIMIT_ROTATION_COOLDOWN_SECONDS:
+        remaining = int(RATE_LIMIT_ROTATION_COOLDOWN_SECONDS - elapsed)
+        print(f"[i] rate-limit rotation cooldown active ({remaining}s left); no probe or churn.")
+        return False
+
     # 1. Judge the node we are already on with the lane's own transport.
     cur = configs[current_idx]
     current_status = "unknown"
