@@ -129,11 +129,17 @@ def save_current_index(idx, server_name):
         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     temp = f"{STATE_FILE}.{os.getpid()}.tmp"
-    with open(temp, "w") as fp:
-        json.dump(payload, fp, indent=2)
-        fp.flush()
-        os.fsync(fp.fileno())
-    os.replace(temp, STATE_FILE)
+    try:
+        with open(temp, "w") as fp:
+            json.dump(payload, fp, indent=2)
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.replace(temp, STATE_FILE)
+    finally:
+        try:
+            os.remove(temp)
+        except FileNotFoundError:
+            pass
 
 
 # Cooldown marker for quota-shaped rotations. Kept in its own file because
