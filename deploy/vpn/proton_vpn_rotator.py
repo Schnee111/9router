@@ -442,12 +442,14 @@ def rotate():
 
     # On quota-shaped 429, test exactly one alternate exit. For tunnel failure or
     # 403 FreeTierError, use the normal bounded switch budget.
-    switch_budget = 1 if current_status == "rate_limited" else MAX_SWITCHES_PER_REQUEST
+    switch_budget = min(len(ordered), 1 if current_status == "rate_limited" else MAX_SWITCHES_PER_REQUEST)
     switches = 0
+    attempts = 0
     for idx, cfg in ordered:
-        if switches >= switch_budget:
-            print(f"[i] switch budget ({switch_budget}) spent; stopping.")
+        if attempts >= switch_budget:
+            print(f"[i] attempt budget ({switch_budget}) spent; stopping.")
             break
+        attempts += 1
         print(f"Trying config [{idx + 1}/{len(configs)}]: {cfg['server']}")
         if not switch_to_config(cfg, idx):
             continue
