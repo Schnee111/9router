@@ -203,7 +203,10 @@ def _install_lane_probe():
     except subprocess.TimeoutExpired:
         print("[!] timed out copying the lane probe into the gateway container")
         return False
-    return res.returncode == 0
+    if res.returncode != 0:
+        print(f"[!] unable to install lane probe: {(res.stderr or '').strip()[:120]}")
+        return False
+    return True
 
 
 def probe_lane(model=PROBE_MODEL, timeout=60):
@@ -236,7 +239,13 @@ def probe_lane(model=PROBE_MODEL, timeout=60):
             except Exception:
                 continue
             return verdict if verdict in LANE_VERDICTS else "error"
-    return "unreachable" if res.returncode != 0 else "error"
+    if res.returncode != 0:
+        # The probe never ran (container gone, node module missing, exec denied).
+        # That is a probe failure, not a verdict about the exit IP.
+        print(f"[!] lane probe could not run (exit {res.returncode}): "
+              f"{(res.stderr or '').strip()[:120]}")
+        return "unknown"
+    return "error"
 
 
 def test_opencode(model=PROBE_MODEL):
