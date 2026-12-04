@@ -86,7 +86,13 @@ function emit(status, http, detail) {
     process.exitCode = 0;
   };
   const hardTimer = setTimeout(() => {
-    finish('unreachable', 0, 'probe hard timeout');
+    if (settled) return;
+    settled = true;
+    // wreq-js can leave handles open if createSession() or close() hangs. Write
+    // the machine-readable verdict, then force-exit only after stdout has flushed.
+    process.stdout.write(JSON.stringify({
+      status: 'unreachable', http: 0, detail: 'probe hard timeout',
+    }) + '\n', () => process.exit(0));
   }, TIMEOUT_MS + 8000);
 
   try {
