@@ -123,12 +123,17 @@ def get_current_index():
 
 
 def save_current_index(idx, server_name):
-    with open(STATE_FILE, "w") as fp:
-        json.dump({
-            "current_index": idx,
-            "server": server_name,
-            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        }, fp, indent=2)
+    payload = {
+        "current_index": idx,
+        "server": server_name,
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    temp = f"{STATE_FILE}.{os.getpid()}.tmp"
+    with open(temp, "w") as fp:
+        json.dump(payload, fp, indent=2)
+        fp.flush()
+        os.fsync(fp.fileno())
+    os.replace(temp, STATE_FILE)
 
 
 # Cooldown marker for quota-shaped rotations. Kept in its own file because
