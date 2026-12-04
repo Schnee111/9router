@@ -42,14 +42,23 @@ CONTAINER_NAME = "protonvpn-proxy"
 # measured to survive exit-IP changes (four distinct Proton IPs, same window), so it
 # must stop the rotation instead of driving it.
 LANE_VERDICTS = ("ok", "rate_limited", "ip_blocked", "unreachable", "error", "unknown")
+def _bounded_env_int(name, default, minimum, maximum):
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return min(maximum, max(minimum, value))
+
+
 # How many nodes a single /rotate call may try. The gateway calls /rotate on every
 # OpenCode 429/403 and retries three times, so an unbounded loop turned one bad window
 # into eight container recreates (~25s each) inside a single chat request.
-MAX_SWITCHES_PER_REQUEST = int(os.environ.get("ROTATOR_MAX_SWITCHES", "2"))
+MAX_SWITCHES_PER_REQUEST = _bounded_env_int("ROTATOR_MAX_SWITCHES", 2, 1, 8)
 # A 429 may be bucketed by egress IP, so give one alternate exit a real-lane test.
 # If that is also rate-limited, do not churn again for three minutes; the gateway's
 # own 3 retries would otherwise rotate several Proton nodes in one request.
-RATE_LIMIT_ROTATION_COOLDOWN_SECONDS = int(os.environ.get("ROTATOR_RATE_LIMIT_COOLDOWN", "180"))
+RATE_LIMIT_ROTATION_COOLDOWN_SECONDS = _bounded_env_int(
+    "ROTATOR_RATE_LIMIT_COOLDOWN", 180, 0, 86400)
 PROBE_MODEL = os.environ.get("OPENCODE_PROBE_MODEL", "deepseek-v4.1-flash-free")
 # The deep probe must run on the lane's own transport: wreq-js is baked into the
 # gateway image, so the rotator execs the probe there instead of curling (a plain

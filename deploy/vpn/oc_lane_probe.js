@@ -35,9 +35,12 @@ const SESSION_PREFIX_MASK = (1n << 48n) - 1n;
 const MODEL = process.argv[2] || process.env.OC_MODEL || 'deepseek-v4.1-flash-free';
 const PROXY = process.env.OC_PROXY || 'http://protonvpn-proxy:8888';
 const URL = 'https://opencode.ai/inference/v1/chat/completions';
+const MAX_TIMEOUT_MS = 600000;
 const TIMEOUT_MS = (() => {
   const parsed = Number(process.env.OC_TIMEOUT_MS);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 20000;
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.min(parsed, MAX_TIMEOUT_MS)
+    : 20000;
 })();
 
 // Same shape the executor mints: ses_ + 12 hex of ~(now * 0x1000 + counter), low 48
